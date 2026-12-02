@@ -268,7 +268,7 @@ GitHub 문서도 부하가 높으면 `schedule` 이벤트가 지연되거나 일
    - 일정: 매일 07:40, 시간대 Asia/Seoul
    - 주소: `https://api.github.com/repos/<소유자>/<저장소>/actions/workflows/daily.yml/dispatches`
    - 방식: `POST`
-   - 헤더: `Accept: application/vnd.github+json`, `Authorization: Bearer <토큰>`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: morning-tech-briefing` (GitHub API는 User-Agent 없는 요청을 거부)
+   - 헤더: `Accept: application/vnd.github+json`, `Authorization: Bearer <토큰>`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: morning-tech-briefing` (GitHub API는 User-Agent 없는 요청을 거부. cron-job.org는 자체 User-Agent를 보내고 이 헤더는 무시하므로 생략 가능)
    - 본문: `{"ref":"main","inputs":{"as_scheduled":"true"}}`
    - 성공하면 HTTP 204가 돌아옵니다. 실패 알림을 켜 두세요
 3. **확인** — 다음 날 07:40쯤 Actions에 `workflow_dispatch` 실행이 생기고, 로그에 `[schedule] 외부 예약 서비스 호출(as_scheduled)로 시작`이 찍힙니다.

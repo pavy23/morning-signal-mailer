@@ -271,7 +271,7 @@ it waits until 07:50 (`SEND_AT`) and sends, or exits at once if today's email al
    - Schedule: every day at 07:40, time zone Asia/Seoul
    - URL: `https://api.github.com/repos/<owner>/<repo>/actions/workflows/daily.yml/dispatches`
    - Method: `POST`
-   - Headers: `Accept: application/vnd.github+json`, `Authorization: Bearer <token>`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: morning-tech-briefing` (the GitHub API rejects requests without a User-Agent)
+   - Headers: `Accept: application/vnd.github+json`, `Authorization: Bearer <token>`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: morning-tech-briefing` (the GitHub API rejects requests without a User-Agent; cron-job.org sends its own and ignores this header, so you can leave it out there)
    - Body: `{"ref":"main","inputs":{"as_scheduled":"true"}}`
    - A successful call returns HTTP 204. Turn on failure notifications
 3. **Check** — around 07:40 the next day a `workflow_dispatch` run appears in Actions with the log line `[schedule] 외부 예약 서비스 호출(as_scheduled)로 시작` (started by the external scheduler).

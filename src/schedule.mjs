@@ -1,10 +1,12 @@
 // src/schedule.mjs
-// GitHub 예약 실행은 수 시간씩 늦어지기도 해서(2026-09-01~10-08 실측 1.8~3.9시간, 11-03 6.1시간, 08-24~26은 누락),
-// 하루에 예약을 여러 번 걸어 두고 먼저 돈 실행만 메일을 보내게 한다. 발송 시각까지 기다리는 건 워크플로의 gate 작업.
+// GitHub 예약 실행은 수 시간씩 늦어지기도 해서(2026-09-01~10-08 실측 1.8~3.9시간, 11-03 6.1시간, 12-01 12.5~14.5시간,
+// 08-24~26은 누락), 하루에 예약을 여러 번 걸어 두고 먼저 돈 실행만 메일을 보내게 한다. 정시 발송은 외부 예약 서비스가
+// workflow_dispatch(as_scheduled=true)로 깨운 실행이 맡는다. 발송 시각까지 기다리는 건 워크플로의 gate 작업.
 
-// 이번 실행이 예약(cron)으로 시작됐는지
+// 이번 실행을 예약 실행으로 다룰지: cron으로 시작했거나, 외부 예약 서비스가 as_scheduled=true로 불렀을 때
+// (워크플로가 AS_SCHEDULED=1을 넘김). 예약 실행은 오늘 이미 보냈으면 건너뛴다.
 export function isScheduledRun(env = process.env) {
-  return env.GITHUB_EVENT_NAME === "schedule";
+  return env.GITHUB_EVENT_NAME === "schedule" || env.AS_SCHEDULED === "1";
 }
 
 // 오늘(KST) 브리핑을 이미 보냈는지: 발송에 성공하면 이력에 오늘 날짜가 기록된다

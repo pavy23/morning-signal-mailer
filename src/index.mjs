@@ -67,7 +67,7 @@ async function main() {
   console.log(`시각(KST): ${new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}`);
 
   // 예약을 하루 여러 번 걸어 두었으므로, 오늘 이미 보냈으면 API를 부르지 않고 끝낸다.
-  // (수동 실행은 테스트·재발송 용도라 그대로 진행)
+  // (수동 실행은 테스트·재발송 용도라 그대로 진행. 단 외부 예약 서비스가 as_scheduled=true로 부른 실행은 예약 실행과 같다)
   const today = todayKst();
   const history = await loadHistory();
   // 예약 실행은 gate 작업에서 발송 시각까지 기다렸다가 오므로, 지연은 gate가 시작한 시각으로 계산한다
@@ -76,6 +76,7 @@ async function main() {
     ? scheduleDelay(process.env.SCHEDULE_CRON, Number.isFinite(startedAt) ? new Date(startedAt) : new Date())
     : null;
   if (delay) console.log(`[schedule] ${delay.text}`);
+  else if (process.env.AS_SCHEDULED === "1") console.log("[schedule] 외부 예약 서비스 호출(as_scheduled)로 시작");
   // 이력 캐시가 있는데 내려받지 못하면(워크플로가 STATE_RESTORE_FAILED=1을 넘김) 이력이 비어 보여 같은 날 또 보내게 된다.
   // 예약 실행은 건너뛰고 다음 예약이 다시 시도한다. 수동 실행은 진행하되, 이 실행의 이력·비용은 저장되지 않는다.
   if (process.env.STATE_RESTORE_FAILED === "1") {

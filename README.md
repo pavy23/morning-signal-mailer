@@ -4,7 +4,7 @@
 
 Every morning **around 08:00 KST** this project collects the day's top global news in AI · XR · space · robotics and emails ten of them as an HTML briefing with a card layout.
 
-- ⏰ Runs on a **GitHub Actions** cron, so your machine can stay off. GitHub starts scheduled runs hours late, so there is a schedule every hour from 00:23 to 07:23 KST; the first run to start waits until 07:50 and sends
+- ⏰ Runs on **GitHub Actions**, so your machine can stay off. An external scheduler wakes the workflow at 07:40 KST for an on-time send (see the ⏰ section below); the GitHub schedules every hour from 00:23 to 07:23 KST are the backup. The first run to start waits until 07:50 and sends
 - 🤖 **Claude Sonnet 5.5 with web search** collects up to 20 candidate stories, and each article address is checked against the search results (falls back to **Gemini 3.6 Flash** automatically when Claude fails)
 - 🧪 **TypeSafe (Jev) judgments** drop repeats from earlier days, same-day duplicates, generic commentary and off-topic items, then keep 10 (optional, about $0.01 a day)
 - 📧 **Resend** delivers the HTML email (free tier: 3,000 a month)
@@ -102,8 +102,9 @@ In the repository: **Settings → Secrets and variables → Actions → "New rep
 ## ⚙️ How it works
 
 ```
-Every hour from 00:23 to 07:23 KST (15:23–22:23 UTC, off the hour to avoid scheduling delays)
-        │   however late GitHub starts them, the first run to start waits until 07:50 KST (SEND_AT) and sends;
+07:40 KST daily: an external scheduler asks the GitHub API to run the workflow (as_scheduled=true, the on-time send)
+Every hour from 00:23 to 07:23 KST: GitHub schedules (15:23–22:23 UTC, the backup; some days they start 12+ hours late)
+        │   the first run to start waits until 07:50 KST (SEND_AT) and sends;
         │   later runs see today's history and exit without API calls (a run starting over 3 hours early exits)
         ▼
 GitHub Actions trigger (.github/workflows/daily.yml)
@@ -251,6 +252,30 @@ If `.env` holds 1Password secret references (`op://…`) in place of the API key
 - The cron lines in `.github/workflows/daily.yml` run every hour from `23 15` to `23 22` (UTC) = 00:23–07:23 KST. If you move the send time much earlier, move the cron lines earlier too
 - Cron is in UTC (KST − 9 hours), and **on-the-hour schedules lag the most** because GitHub's load peaks there (this repository's 08:00 schedule started 1.8–3.9 hours late, at 09:47–11:51, from 2026-09-01 to 10-08, and the runs for 08-24 to 08-26 never came). Even at minute 23, the 05:23 schedule started 3.1–3.7 hours late from 2026-10-27 to 11-02 and 6.1 hours late on 11-03. Keep the minute off the hour
 - Check the actual lag in the Actions log (`[schedule] 예정 … → 시작 … (지연 N분)`, planned → started, delay) and in the run summary
+- If you use the external scheduler, move its call time too (10 minutes before the send time works well)
+
+### ⏰ Waking the workflow on time with an external scheduler (recommended)
+
+GitHub's scheduled runs often start late, and it has been getting worse: 11 hours late on 2026-11-24 and 12.5–14.5 hours late on 12-01, so the email went out in the afternoon.
+GitHub's docs say the `schedule` event can be delayed during high load and that some queued jobs may be dropped.
+A run requested through the API, by contrast, starts within seconds (the 12-01 manual run started 5 seconds after the request and sent 2 minutes later).
+
+So an external scheduler runs this workflow with `as_scheduled=true` every day at 07:40 KST. That run behaves like a scheduled one:
+it waits until 07:50 (`SEND_AT`) and sends, or exits at once if today's email already went out. The GitHub schedules stay as the backup for a day the external call fails.
+
+1. **Create a GitHub token** — GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token
+   - Repository access: **Only select repositories** → this repository only
+   - Repository permissions: **Actions → Read and write** (the minimum this API needs; it cannot change code or read Secrets)
+   - Set an expiry and issue a new token before it lapses. The token is shown only once
+2. **Add a job to an external scheduler** — e.g. [cron-job.org](https://cron-job.org) (free)
+   - Schedule: every day at 07:40, time zone Asia/Seoul
+   - URL: `https://api.github.com/repos/<owner>/<repo>/actions/workflows/daily.yml/dispatches`
+   - Method: `POST`
+   - Headers: `Accept: application/vnd.github+json`, `Authorization: Bearer <token>`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: morning-tech-briefing` (the GitHub API rejects requests without a User-Agent)
+   - Body: `{"ref":"main","inputs":{"as_scheduled":"true"}}`
+   - A successful call returns HTTP 204. Turn on failure notifications
+3. **Check** — around 07:40 the next day a `workflow_dispatch` run appears in Actions with the log line `[schedule] 외부 예약 서비스 호출(as_scheduled)로 시작` (started by the external scheduler).
+   A test call after the day's email has gone out exits with `이미 발송됨` (already sent), so it costs no API calls
 
 **Topics, categories, counts, colors** — edit only `briefing.config.json` in the repository root (see below)
 
@@ -434,9 +459,11 @@ Free-tier limits vary by model and date; check the Google AI Studio pricing page
 
 **The email arrives late / the workflow does not run on time**
 - GitHub starts scheduled runs hours late (the 05:23 schedule started 3.1–3.7 hours late from 2026-10-27 to 11-02 and 6.1 hours late on 11-03; 08-24 to 08-26 never ran). That is why there is a schedule every hour from 00:23 to 07:23 KST, and the first to start waits until 07:50 (`SEND_AT`) and sends
-- If the email arrives after 07:50, every schedule started after that time. Check the lag in the log line `[schedule] 예정 … → 시작 … (지연 N분)`; if it happens often, move the cron lines earlier
+- If the email arrives after 07:50, every schedule started after that time (on 2026-12-01 they started 12.5–14.5 hours late). Check the lag in the log line `[schedule] 예정 … → 시작 … (지연 N분)`. For an on-time send, set up the external scheduler in the ⏰ section above
+- If the external scheduler is set up and the email was still late: check the scheduler's run history (anything but HTTP 204 is a failure), whether the token expired, and whether a `workflow_dispatch` run appeared in Actions around 07:40
+- If no run appears at all, check whether the workflow was turned off: in a public repository GitHub disables scheduled workflows after 60 days without repository activity. Turn it back on under Actions → Daily Morning Tech Briefing → **Enable workflow**
 - A manual run started while a scheduled run is waiting for the send time starts after that run finishes. If another scheduled run queues in the meantime, the manual run is cancelled; start it again after 07:50
-- If it matters, run it manually with `workflow_dispatch` (a manual run sends even if today's email already went out)
+- If it matters, run it manually with `workflow_dispatch` (a manual run sends even if today's email already went out; with `as_scheduled` on it skips a day that was already sent, like a scheduled run)
 
 **The same day's email arrives twice**
 - A scheduled run could not download the "already sent today" record (the Actions cache). On 2026-10-31 the cache download failed with `Egress is over the account limit` and a second email went out at 10:41
@@ -524,7 +551,7 @@ morning-tech-briefing/
 │   ├── article-date.mjs          # reads an article's publication date from page metadata or its address (drops stale Gemini items)
 │   ├── claude-news.mjs           # Claude + web search collection, checks article addresses against the results
 │   ├── cost.mjs                  # API cost estimate, ledger (.briefing-state/costs.json), monthly run rate
-│   ├── schedule.mjs              # skips duplicate scheduled sends, computes the schedule lag
+│   ├── schedule.mjs              # skips duplicate scheduled sends (cron or as_scheduled), computes the schedule lag
 │   ├── judge.mjs                 # TypeSafe (Jev) judgments (repeat, duplicate, generic, off-topic, relevance, category)
 │   ├── select.mjs                # removal, quotas and final selection from the judgments
 │   ├── history.mjs               # sent-headline history (.briefing-state/, kept in the Actions cache)

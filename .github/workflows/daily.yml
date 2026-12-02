@@ -5,6 +5,8 @@ on:
     # GitHub 예약 실행은 몇 시간씩 늦게 시작한다(05:23 예약이 2026-10-27~11-02에 3.1~3.7시간, 11-03에 6.1시간 늦음.
     # 08-24~26처럼 아예 누락되는 날도 있음). 그래서 00:23~07:23 KST에 한 시간마다 걸어 두고, 먼저 시작한 실행이
     # 발송 시각(기본 07:50 KST)까지 기다렸다가 보낸다(아래 gate 작업). 정각은 부하가 몰려 23분. (KST = UTC+9)
+    # 2026-12-01에는 지연이 12.5~14.5시간까지 커져 오후에야 시작했다. 그래서 정시 발송은 외부 예약 서비스가
+    # 07:40 KST에 workflow_dispatch(as_scheduled=true)로 깨우는 쪽이 맡고, 아래 cron은 그 호출이 실패한 날의 백업이다.
     - cron: "23 15 * * *" # 00:23 KST
     - cron: "23 16 * * *" # 01:23 KST
     - cron: "23 17 * * *" # 02:23 KST
@@ -13,9 +15,13 @@ on:
     - cron: "23 20 * * *" # 05:23 KST
     - cron: "23 21 * * *" # 06:23 KST
     - cron: "23 22 * * *" # 07:23 KST
-  # 수동 실행 버튼 (테스트용)
+  # 수동 실행 버튼 (테스트용). 외부 예약 서비스는 REST API로 as_scheduled=true를 넣어 부른다
   workflow_dispatch:
     inputs:
+      as_scheduled:
+        description: "예약 실행처럼 처리: 발송 시각(SEND_AT)까지 기다리고, 오늘 이미 보냈으면 건너뜀 (외부 예약 서비스용)"
+        type: boolean
+        default: false
       skip_email:
         description: "메일을 보내지 않고 수집·섀도 판정 로그만 확인"
         type: boolean
@@ -39,7 +45,8 @@ concurrency:
 jobs:
   # 예약 실행은 발송 시각(Variables의 SEND_AT, 기본 07:50 KST)까지 기다렸다가 다음 작업으로 넘긴다.
   # 그보다 MAX_WAIT_MIN분 넘게 일찍 시작했으면 바로 끝내고 다음 예약에 맡기고, 발송 시각이 지나 시작했으면
-  # 기다리지 않는다. 수동 실행은 항상 바로 진행한다. timeout-minutes는 MAX_WAIT_MIN보다 커야 한다.
+  # 기다리지 않는다. as_scheduled=true로 부른 수동 실행도 예약 실행과 같게 다루고, 나머지 수동 실행은 바로 진행한다.
+  # timeout-minutes는 MAX_WAIT_MIN보다 커야 한다.
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 200
@@ -52,10 +59,12 @@ jobs:
         env:
           SEND_AT: ${{ vars.SEND_AT || '07:50' }}
           MAX_WAIT_MIN: 180
+          # github.event.inputs의 값은 UI로 누르든 REST API로 부르든 늘 문자열이라 'true'와 비교한다
+          SCHEDULED: ${{ github.event_name == 'schedule' || github.event.inputs.as_scheduled == 'true' }}
         run: |
           started=$(date +%s)
           echo "started_at=$(date -u -d "@$started" +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-          if [ "$GITHUB_EVENT_NAME" != "schedule" ]; then
+          if [ "$SCHEDULED" != "true" ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -169,6 +178,8 @@ jobs:
           COST_ALERT_USD: ${{ vars.COST_ALERT_USD }}
           # 어느 예약(cron)으로 시작했는지 → 예정 대비 지연 시간 기록
           SCHEDULE_CRON: ${{ github.event.schedule }}
+          # 외부 예약 서비스가 as_scheduled=true로 부른 실행 → 예약 실행처럼 "오늘 이미 보냈으면 건너뜀"
+          AS_SCHEDULED: ${{ github.event.inputs.as_scheduled == 'true' && '1' || '' }}
           # gate 작업이 시작한 시각. 발송 시각까지 기다린 시간을 빼고 GitHub의 실제 지연만 계산한다
           SCHEDULE_STARTED_AT: ${{ needs.gate.outputs.started_at }}
           # 이력 캐시가 있는데 내려받지 못했으면 "1" → 예약 실행은 같은 날 중복 발송을 막으려 건너뛴다

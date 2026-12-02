@@ -4,7 +4,7 @@
 
 매일 **아침 8시 무렵(KST)**에 AI · XR · 우주 · 로봇 분야 글로벌 주요 뉴스 10개를 수집해 이메일로 발송합니다. 웹앱과 동일한 카드 디자인의 HTML 메일을 받아볼 수 있습니다.
 
-- ⏰ **GitHub Actions** cron으로 매일 자동 실행 (PC 안 켜져 있어도 작동). GitHub 예약이 몇 시간씩 늦게 시작해서 00:23~07:23 KST에 한 시간마다 걸어 두고, 먼저 시작한 실행이 07:50까지 기다렸다가 발송
+- ⏰ **GitHub Actions**로 매일 자동 실행 (PC 안 켜져 있어도 작동). 정시 발송은 외부 예약 서비스가 07:40에 실행을 깨우고(아래 ⏰ 절), GitHub 예약(00:23~07:23 KST 한 시간마다)은 백업. 먼저 시작한 실행이 07:50까지 기다렸다가 발송
 - 🤖 **Claude Sonnet 5.5 + 웹 검색**으로 당일 뉴스 후보를 최대 20개 수집하고, 기사 주소는 검색 결과와 대조해 확인 (Claude가 막히면 **Gemini 3.6 Flash**로 자동 전환)
 - 🧪 **TypeSafe(Jev) 판정**으로 전날 재탕·같은 날 중복·일반론·주제 이탈을 걸러 10개 선별 (선택, 하루 약 0.01달러)
 - 📧 **Resend**로 HTML 이메일 발송 (무료 월 3,000통)
@@ -99,8 +99,9 @@ git push -u origin main
 ## ⚙️ 동작 방식
 
 ```
-매일 00:23 ~ 07:23 KST 한 시간마다 (UTC 15:23~22:23, 정각 지연을 피해 23분)
-        │   GitHub이 몇 시간 늦게 시작해도 먼저 시작한 실행이 07:50 KST(SEND_AT)까지 기다렸다가 보내고,
+매일 07:40 KST 외부 예약 서비스가 GitHub API로 실행 요청 (as_scheduled=true, 정시 발송 담당)
+매일 00:23 ~ 07:23 KST 한 시간마다 GitHub 예약 (UTC 15:23~22:23, 백업. 12시간 넘게 늦는 날도 있음)
+        │   먼저 시작한 실행이 07:50 KST(SEND_AT)까지 기다렸다가 보내고,
         │   나머지는 오늘 이력을 보고 API 호출 없이 끝남 (발송 시각보다 3시간 넘게 일찍 시작한 실행은 바로 끝남)
         ▼
 GitHub Actions 자동 트리거 (.github/workflows/daily.yml)
@@ -248,6 +249,30 @@ npm start
 - 예약(cron)은 `.github/workflows/daily.yml`에 `23 15`~`23 22` (UTC) = 00:23~07:23 KST로 한 시간마다 걸려 있습니다. 발송 시각을 크게 앞당기면 cron도 그만큼 앞당기세요
 - cron은 UTC 기준(KST−9시간)이고, **정각(0분)은 GitHub 부하가 몰려 지연이 큽니다** (이 저장소의 08:00 예약은 2026-09-01~10-08에 1.8~3.9시간 늦은 09:47~11:51에 시작했고, 08-24~26은 실행이 누락됨). 23분으로 옮긴 뒤에도 05:23 예약이 2026-10-27~11-02에 3.1~3.7시간, 11-03에 6.1시간 늦게 시작했습니다. 분은 정각을 피하세요
 - 실제 지연은 Actions 로그의 `[schedule] 예정 … → 시작 … (지연 N분)`과 실행 요약에서 확인
+- 외부 예약 서비스를 쓰면 그 호출 시각도 함께 옮기세요 (발송 시각 10분 전 권장)
+
+### ⏰ 외부 예약 서비스로 정시에 깨우기 (권장)
+
+GitHub 예약 실행은 늦게 시작하는 날이 많고 점점 심해졌습니다. 2026-11-24에는 11시간, 12-01에는 12.5~14.5시간 늦게 시작해 오후에야 메일이 나갔습니다.
+GitHub 문서도 부하가 높으면 `schedule` 이벤트가 지연되거나 일부가 버려질 수 있다고 적고 있습니다.
+반면 API로 실행을 요청하면 몇 초 안에 시작합니다 (12-01 수동 실행: 요청 5초 뒤 시작, 2분 뒤 발송).
+
+그래서 외부 예약 서비스가 매일 07:40 KST에 이 워크플로를 `as_scheduled=true`로 실행합니다. 이 실행은 예약 실행과 똑같이
+07:50(`SEND_AT`)까지 기다렸다가 보내고, 오늘 이미 보냈으면 바로 끝납니다. GitHub 예약은 그대로 두어 외부 호출이 실패한 날의 백업으로 씁니다.
+
+1. **GitHub 토큰 발급** — GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token
+   - Repository access: **Only select repositories** → 이 저장소 하나만
+   - Repository permissions: **Actions → Read and write** (이 API에 필요한 최소 권한. 코드 수정이나 Secrets 열람은 할 수 없음)
+   - 만료일을 정하고, 만료 전에 새로 발급해 아래 헤더를 바꿉니다. 토큰은 발급 화면에서 한 번만 보입니다
+2. **외부 예약 서비스에 작업 등록** — 예: [cron-job.org](https://cron-job.org) (무료)
+   - 일정: 매일 07:40, 시간대 Asia/Seoul
+   - 주소: `https://api.github.com/repos/<소유자>/<저장소>/actions/workflows/daily.yml/dispatches`
+   - 방식: `POST`
+   - 헤더: `Accept: application/vnd.github+json`, `Authorization: Bearer <토큰>`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: morning-tech-briefing` (GitHub API는 User-Agent 없는 요청을 거부)
+   - 본문: `{"ref":"main","inputs":{"as_scheduled":"true"}}`
+   - 성공하면 HTTP 204가 돌아옵니다. 실패 알림을 켜 두세요
+3. **확인** — 다음 날 07:40쯤 Actions에 `workflow_dispatch` 실행이 생기고, 로그에 `[schedule] 외부 예약 서비스 호출(as_scheduled)로 시작`이 찍힙니다.
+   그날 메일이 이미 나간 뒤에 시험 호출을 하면 `이미 발송됨`으로 바로 끝나므로 API 비용 없이 확인할 수 있습니다
 
 **뉴스 주제/카테고리/개수/색상** — 저장소 루트의 `briefing.config.json` 하나만 수정 (아래 절 참고)
 
@@ -429,10 +454,12 @@ Gemini 2026년 단가 정리([CloudZero](https://www.cloudzero.com/blog/gemini-p
 - Gmail 스팸함 확인
 
 **메일이 늦게 옴 / Actions가 정시에 안 돌아감**
-- GitHub 예약 실행은 몇 시간씩 늦게 시작합니다 (05:23 예약이 2026-10-27~11-02에 3.1~3.7시간, 11-03에 6.1시간 늦음, 08-24~26은 누락). 그래서 00:23~07:23 KST에 한 시간마다 걸어 두고, 먼저 시작한 실행이 07:50(`SEND_AT`)까지 기다렸다가 보냅니다
-- 07:50보다 늦게 온 날은 모든 예약이 그 시각 이후에 시작한 경우입니다. Actions 로그의 `[schedule] 예정 … → 시작 … (지연 N분)`으로 실제 지연을 확인하고, 그런 날이 잦으면 cron을 더 앞당기기
+- GitHub 예약 실행은 몇 시간씩 늦게 시작합니다 (05:23 예약이 2026-10-27~11-02에 3.1~3.7시간, 11-03에 6.1시간, 12-01에는 12.5~14.5시간 늦음, 08-24~26은 누락). 그래서 00:23~07:23 KST에 한 시간마다 걸어 두고, 먼저 시작한 실행이 07:50(`SEND_AT`)까지 기다렸다가 보냅니다
+- 07:50보다 늦게 온 날은 모든 예약이 그 시각 이후에 시작한 경우입니다. Actions 로그의 `[schedule] 예정 … → 시작 … (지연 N분)`으로 실제 지연을 확인하세요. 정시 발송이 필요하면 위 ⏰ 절의 외부 예약 서비스를 설정합니다
+- 외부 예약 서비스를 설정했는데 늦었다면: 그 서비스의 실행 기록(HTTP 204가 아니면 실패), 토큰 만료, Actions에 07:40쯤 `workflow_dispatch` 실행이 생겼는지 확인
+- 아무 실행도 생기지 않는다면 워크플로가 꺼졌는지 확인: 공개 저장소는 60일 동안 저장소 활동이 없으면 GitHub이 예약 워크플로를 자동으로 끕니다. Actions 탭 → Daily Morning Tech Briefing → **Enable workflow**로 다시 켭니다
 - 발송 시각을 기다리는 실행이 있는 동안 수동 실행을 누르면 그 실행이 끝난 뒤에 시작합니다. 그사이 다른 예약 실행이 대기열에 들어오면 수동 실행은 취소되니, 07:50 이후에 다시 누르세요
-- 급하면 `workflow_dispatch`로 수동 실행 (수동 실행은 그날 이미 보냈어도 다시 보냄)
+- 급하면 `workflow_dispatch`로 수동 실행 (수동 실행은 그날 이미 보냈어도 다시 보냄. `as_scheduled`를 켜면 예약 실행처럼 이미 보낸 날은 건너뜀)
 
 **같은 날 메일이 두 번 옴**
 - 예약 실행이 "오늘 이미 보냄" 기록(Actions 캐시)을 내려받지 못한 경우입니다. 2026-10-31에는 캐시 다운로드가 `Egress is over the account limit`로 실패해 10:41에 한 번 더 발송됐습니다
@@ -520,7 +547,7 @@ morning-tech-briefing/
 │   ├── article-date.mjs          # 기사 페이지 메타데이터·주소에서 게시일 읽기 (Gemini 오래된 기사 제외)
 │   ├── claude-news.mjs           # Claude + 웹 검색 수집, 기사 주소를 검색 결과와 대조
 │   ├── cost.mjs                  # API 비용 추정·원장(.briefing-state/costs.json)·월 환산
-│   ├── schedule.mjs              # 예약 실행 중복 발송 방지·지연 계산
+│   ├── schedule.mjs              # 예약 실행(cron·as_scheduled) 중복 발송 방지·지연 계산
 │   ├── judge.mjs                 # TypeSafe(Jev) 판정 (재탕·중복·일반론·주제 이탈·관련도·카테고리)
 │   ├── select.mjs                # 판정 결과로 제거·배분·선별
 │   ├── history.mjs               # 발송 헤드라인 이력 (.briefing-state/, 캐시로 유지)
